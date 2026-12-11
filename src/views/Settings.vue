@@ -203,9 +203,43 @@
       </div>
     </div>
 
+    <!-- 系统配置表格 -->
+    <div class="settings-card-item">
+      <div class="section-header">
+        <h3 class="section-title">{{ t('settings.systemConfig') }}</h3>
+        <div class="action-buttons">
+          <el-button class="save-btn" @click="saveConcurrencyLimit">{{ t('settings.saveConfig') }}</el-button>
+        </div>
+      </div>
+      <div class="table-container">
+        <table class="settings-table">
+          <tbody>
+            <tr>
+              <td class="col-label">{{ t('settings.concurrencyLimit') }}</td>
+              <td class="col-value" colspan="3">
+                <el-input
+                  v-model="concurrencyLimit"
+                  :placeholder="t('settings.concurrencyLimitPlaceholder')"
+                  maxlength="2"
+                  inputmode="numeric"
+                  @input="sanitizeConcurrencyLimit"
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- 产品信息表格 -->
     <div class="settings-card-item">
-      <h3 class="section-title">{{ t('settings.productInfo') }}</h3>
+      <div class="section-header">
+        <h3 class="section-title">{{ t('settings.productInfo') }}</h3>
+        <div v-if="!licenseInfo.authorized" class="action-buttons">
+          <el-button class="save-btn" @click="fetchRequestCode">{{ t('settings.applyCode') }}</el-button>
+          <el-button class="save-btn" @click="openActivateDialog">{{ t('settings.activate') }}</el-button>
+        </div>
+      </div>
       <div class="table-container">
         <table class="settings-table product-info-table">
           <tbody>
@@ -217,14 +251,63 @@
               <td class="col-label">{{ t('settings.version') }}</td>
               <td class="col-value product-info-value">{{ productInfo.version || '-' }}</td>
             </tr>
+            <!-- 授权信息来自 /license/status -->
             <tr>
               <td class="col-label">{{ t('settings.license') }}</td>
-              <td class="col-value product-info-value">{{ productInfo.license || '-' }}</td>
+              <td class="col-value product-info-value">{{ licenseInfo.authorized ? t('settings.professionalEdition') : t('settings.communityEdition') }}</td>
+            </tr>
+            <tr>
+              <td class="col-label">{{ t('settings.licenseTo') }}</td>
+              <td class="col-value product-info-value">{{ licenseInfo.authorized ? (licenseInfo.customer || '-') : '-' }}</td>
+            </tr>
+            <tr>
+              <td class="col-label">{{ t('settings.licenseNo') }}</td>
+              <td class="col-value product-info-value">{{ licenseInfo.authorized ? (licenseInfo.lid || '-') : '-' }}</td>
             </tr>
           </tbody>
         </table>
       </div>
     </div>
+
+    <!-- 申请码对话框 -->
+    <el-dialog
+      v-model="applyCodeDialogVisible"
+      :title="t('settings.applyCode')"
+      width="min(480px, 80vw)"
+      :close-on-click-modal="false"
+      draggable
+    >
+      <div class="request-code-box">{{ requestCode }}</div>
+      <template #footer>
+        <div class="action-buttons dialog-footer">
+          <el-button class="save-btn" @click="applyCodeDialogVisible = false">{{ t('settings.close') }}</el-button>
+          <el-button class="save-btn" @click="copyRequestCode">{{ t('settings.copy') }}</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 激活授权对话框 -->
+    <el-dialog
+      v-model="activateDialogVisible"
+      :title="t('settings.activate')"
+      width="min(480px, 80vw)"
+      :close-on-click-modal="false"
+      draggable
+    >
+      <el-input
+        v-model="activationKey"
+        class="activation-key-input"
+        type="textarea"
+        :rows="4"
+        :placeholder="t('settings.activationKeyPlaceholder')"
+      />
+      <template #footer>
+        <div class="action-buttons dialog-footer">
+          <el-button class="save-btn" @click="activateDialogVisible = false">{{ t('settings.close') }}</el-button>
+          <el-button class="save-btn" :loading="activating" @click="activateLicense">{{ t('settings.activate') }}</el-button>
+        </div>
+      </template>
+    </el-dialog>
     </div>
   </div>
 </template>
@@ -293,11 +376,113 @@ export default {
       port: ''
     })
     
+    const concurrencyLimit = ref('')
+    
     const productInfo = ref({
       version: '',
       license: '',
       product: ''
     })
+
+    const licenseInfo = ref({
+      authorized: false,
+      customer: '',
+      lid: ''
+    })
+
+    const applyCodeDialogVisible = ref(false)
+    const requestCode = ref('')
+    const activateDialogVisible = ref(false)
+    const activationKey = ref('')
+    const activating = ref(false)
+
+    const openActivateDialog = () => {
+      activationKey.value = ''
+      activateDialogVisible.value = true
+    }
+
+    const activateLicense = async () => {
+      // 强制转为字符串并去除空白字符，避免非字符串内容被提交
+      const key = String(activationKey.value == null ? '' : activationKey.value).replace(/\s+/g, '')
+
+      if (!key) {
+        ElMessage.warning(t('settings.pleaseEnterActivationKey'))
+        return
+      }
+      if (activating.value) return
+
+      activating.value = true
+      try {
+        const response = await axios.post('/license/activate', { key })
+        const result = response.data
+
+        activateDialogVisible.value = false
+        if (result && result.data && result.data.authorized === true) {
+          ElMessage.success(t('settings.activateSuccess'))
+          // 稍作延迟，保证提示可见后再刷新
+          setTimeout(() => window.location.reload(), 800)
+        } else {
+          ElMessage.error(t('settings.invalidLicense'))
+        }
+      } catch (error) {
+        console.error('激活失败:', error)
+        activateDialogVisible.value = false
+        ElMessage.error(t('settings.activateFailed') + ': ' + error.message)
+      } finally {
+        activating.value = false
+      }
+    }
+
+    const fetchRequestCode = async () => {
+      try {
+        const response = await axios.get('/license/request-code')
+        const result = response.data
+
+        if (result.code === 0 && result.data && result.data.requestCode) {
+          requestCode.value = result.data.requestCode
+          applyCodeDialogVisible.value = true
+        } else {
+          ElMessage.error(result.message || t('settings.getRequestCodeFailed'))
+        }
+      } catch (error) {
+        console.error('获取申请码失败:', error)
+        ElMessage.error(t('settings.getRequestCodeFailed') + ': ' + error.message)
+      }
+    }
+
+    const copyRequestCode = async () => {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(requestCode.value)
+        } else {
+          const textarea = document.createElement('textarea')
+          textarea.value = requestCode.value
+          textarea.style.position = 'fixed'
+          textarea.style.left = '-9999px'
+          document.body.appendChild(textarea)
+          textarea.select()
+          document.execCommand('copy')
+          document.body.removeChild(textarea)
+        }
+        ElMessage.success(t('settings.copySuccess'))
+      } catch (error) {
+        console.error('复制申请码失败:', error)
+        ElMessage.error(t('settings.copyFailed'))
+      }
+    }
+
+    const fetchLicenseStatus = async () => {
+      try {
+        const response = await axios.get('/license/status')
+        const result = response.data
+
+        if (result.code === 0 && result.data) {
+          licenseInfo.value = result.data
+        }
+      } catch (error) {
+        console.error('获取授权状态失败:', error)
+      }
+    }
     
     const fetchPveConfig = async () => {
       try {
@@ -573,6 +758,48 @@ export default {
       }
     }
     
+    const fetchConcurrencyLimit = async () => {
+      try {
+        const response = await axios.get('/setting/concurrencylimit')
+        const result = response.data
+        
+        if (result.data) {
+          concurrencyLimit.value = String(result.data.concurrencyLimit == null ? '' : result.data.concurrencyLimit)
+        }
+      } catch (error) {
+        console.error('获取并发任务限制失败:', error)
+      }
+    }
+    
+    // 输入过滤：只保留数字，最多两位
+    const sanitizeConcurrencyLimit = (value) => {
+      concurrencyLimit.value = String(value == null ? '' : value).replace(/\D/g, '').slice(0, 2)
+    }
+    
+    const saveConcurrencyLimit = async () => {
+      const value = String(concurrencyLimit.value == null ? '' : concurrencyLimit.value).trim()
+      if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 50) {
+        ElMessage.warning(t('settings.concurrencyLimitInvalid'))
+        return
+      }
+      
+      try {
+        const response = await axios.post('/setting/concurrencylimit', {
+          concurrencyLimit: String(Number(value))
+        })
+        const result = response.data
+        
+        if (result.code === 200) {
+          ElMessage.success(t('settings.concurrencyLimitSaveSuccess'))
+        } else {
+          ElMessage.error(result.message || t('settings.saveFailed'))
+        }
+      } catch (error) {
+        console.error('保存并发任务限制失败:', error)
+        ElMessage.error(t('settings.saveFailed'))
+      }
+    }
+    
     const fetchProductInfo = async () => {
       try {
         const response = await axios.get('/setting/productVersion')
@@ -591,8 +818,10 @@ export default {
       fetchIpConfig()
       fetchPublicGatewayConfig()
       fetchInternalGatewayConfig()
+      fetchConcurrencyLimit()
       fetchFreeRdpConfig()
       fetchProductInfo()
+      fetchLicenseStatus()
     })
     
     return {
@@ -603,13 +832,26 @@ export default {
       freeRdpConfig,
       publicGatewayConfig,
       internalGatewayConfig,
+      concurrencyLimit,
       productInfo,
+      licenseInfo,
+      applyCodeDialogVisible,
+      requestCode,
+      activateDialogVisible,
+      activationKey,
+      activating,
+      openActivateDialog,
+      activateLicense,
+      fetchRequestCode,
+      copyRequestCode,
       saveConfig,
       changePassword,
       saveIpConfig,
       saveFreeRdpConfig,
       savePublicGatewayConfig,
-      saveInternalGatewayConfig
+      saveInternalGatewayConfig,
+      sanitizeConcurrencyLimit,
+      saveConcurrencyLimit
     }
   }
 }
@@ -809,6 +1051,32 @@ export default {
   background-color: #3949ab;
   border-color: #3949ab;
   color: #fff;
+}
+
+.dialog-footer {
+  justify-content: flex-end;
+}
+
+.request-code-box {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid rgba(92, 107, 192, 0.25);
+  border-radius: 4px;
+  background: #f8f8fb;
+  font-family: Consolas, Monaco, monospace;
+  font-size: var(--fs-base);
+  color: #333;
+  line-height: 1.6;
+  word-break: break-all;
+  user-select: text;
+  box-sizing: border-box;
+}
+
+.activation-key-input :deep(.el-textarea__inner) {
+  font-family: Consolas, Monaco, monospace;
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  word-break: break-all;
 }
 
 .product-info-table .product-info-value {

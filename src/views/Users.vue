@@ -1284,7 +1284,7 @@ export default {
         // console.log('发送的批量添加用户数据:', userForm.value)
         
         // 发送API请求
-        const response = await axios.post('/users/batch', userForm.value)
+        const response = await axios.post('/users/batch', userForm.value, { skipUnauthorizedRedirect: true })
         const result = response.data
 
         if (result.code === 0) {
@@ -1298,7 +1298,11 @@ export default {
         }
       } catch (error) {
         console.error('批量添加用户失败:', error.message)
-        ElMessage.error(t('message.batchCreateFailed') + ': ' + error.message)
+        if (error.response && error.response.status === 403) {
+          ElMessage.error(t('message.createUserUnauthorized'))
+        } else {
+          ElMessage.error(t('message.batchCreateFailed') + ': ' + error.message)
+        }
       }
     }
 
@@ -1316,7 +1320,7 @@ export default {
         }
 
         // 发送API请求
-        const response = await axios.post('/users/single', singleUserForm.value)
+        const response = await axios.post('/users/single', singleUserForm.value, { skipUnauthorizedRedirect: true })
         const result = response.data
 
         if (result.code === 0) {
@@ -1330,7 +1334,11 @@ export default {
         }
       } catch (error) {
         console.error('添加用户失败:', error.message)
-        ElMessage.error(t('message.singleCreateFailed') + ': ' + error.message)
+        if (error.response && error.response.status === 403) {
+          ElMessage.error(t('message.createUserUnauthorized'))
+        } else {
+          ElMessage.error(t('message.singleCreateFailed') + ': ' + error.message)
+        }
       }
     }
 

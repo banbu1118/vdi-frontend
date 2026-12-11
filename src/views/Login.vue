@@ -57,7 +57,7 @@
 </template>
 
 <script>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
@@ -75,11 +75,6 @@ export default {
     const loading = ref(false)
     const { t } = useI18n()
     
-    // 组件挂载时重置token过期提示标记
-    onMounted(() => {
-      window.tokenExpiredMessageShown = false
-    })
-
     const loginForm = ref({
       username: '',
       password: ''
@@ -283,15 +278,14 @@ export default {
 .login-right {
   flex: 0 0 400px;
   max-width: 100%;
+  animation: slideIn 0.6s ease-out;
 }
 
 .login-form-wrapper {
   background: #f5f6f7;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
-  animation: slideIn 0.6s ease-out;
+  background-clip: padding-box;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px #e5e7eb, 0 20px 40px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.08);
   width: 100%;
 }
 
@@ -388,10 +382,6 @@ export default {
 
   .login-brand h1 {
     font-size: 2rem;
-  }
-
-  .login-form-wrapper {
-    border-radius: 12px;
   }
 }
 

@@ -96,6 +96,28 @@
             <el-option v-for="bridge in bridges" :key="bridge" :label="bridge" :value="bridge" />
           </el-select>
         </el-form-item>
+        <el-form-item :label="t('form.isSecondDisk')" required>
+          <el-select v-model="form.is_second_disk" :placeholder="t('form.isSecondDiskPlaceholder')">
+            <el-option :label="t('form.disabled')" value="0" />
+            <el-option :label="t('form.enabled')" value="1" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.is_second_disk === '1'" :label="t('form.secondDiskStorage')" required>
+          <el-select v-model="form.second_disk_storage" :placeholder="t('form.secondDiskStoragePlaceholder')" @visible-change="handleStorageSelectVisibleChange">
+            <el-option v-for="storage in storages" :key="storage" :label="storage" :value="storage" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.is_second_disk === '1'" :label="t('form.secondDiskSize')" required>
+          <el-select v-model="form.second_disk_size_gb" :placeholder="t('form.secondDiskSizePlaceholder')" filterable allow-create default-first-option>
+            <el-option label="10" value="10" />
+            <el-option label="20" value="20" />
+            <el-option label="30" value="30" />
+            <el-option label="40" value="40" />
+            <el-option label="50" value="50" />
+            <el-option label="100" value="100" />
+            <el-option label="200" value="200" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="t('form.isVlan')" required>
           <el-select v-model="form.is_vlan" :placeholder="t('form.isVlanPlaceholder')">
             <el-option :label="t('form.disabled')" value="0" />
@@ -215,6 +237,28 @@
         <el-form-item :label="t('form.networkInterface')" required>
           <el-select v-model="form.network_interface" :placeholder="t('form.networkInterfacePlaceholder')" @visible-change="handleBridgeSelectVisibleChange">
             <el-option v-for="bridge in bridges" :key="bridge" :label="bridge" :value="bridge" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('form.isSecondDisk')" required>
+          <el-select v-model="form.is_second_disk" :placeholder="t('form.isSecondDiskPlaceholder')">
+            <el-option :label="t('form.disabled')" value="0" />
+            <el-option :label="t('form.enabled')" value="1" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.is_second_disk === '1'" :label="t('form.secondDiskStorage')" required>
+          <el-select v-model="form.second_disk_storage" :placeholder="t('form.secondDiskStoragePlaceholder')" @visible-change="handleStorageSelectVisibleChange">
+            <el-option v-for="storage in storages" :key="storage" :label="storage" :value="storage" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.is_second_disk === '1'" :label="t('form.secondDiskSize')" required>
+          <el-select v-model="form.second_disk_size_gb" :placeholder="t('form.secondDiskSizePlaceholder')" filterable allow-create default-first-option>
+            <el-option label="10" value="10" />
+            <el-option label="20" value="20" />
+            <el-option label="30" value="30" />
+            <el-option label="40" value="40" />
+            <el-option label="50" value="50" />
+            <el-option label="100" value="100" />
+            <el-option label="200" value="200" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('form.isVlan')" required>
@@ -596,7 +640,10 @@ export default {
       gateway: '',
       dns1: '',
       dns2: '',
-      is_snapshot: '0'
+      is_snapshot: '0',
+      is_second_disk: '0',
+      second_disk_storage: '',
+      second_disk_size_gb: ''
     })
 
     const showAddDialog = async () => {
@@ -642,7 +689,10 @@ export default {
             gateway: result.data.gateway || '',
             dns1: result.data.dns1 || '',
             dns2: result.data.dns2 || '',
-            is_snapshot: result.data.is_snapshot || '0'
+            is_snapshot: result.data.is_snapshot || '0',
+            is_second_disk: result.data.is_second_disk || '0',
+            second_disk_storage: result.data.second_disk_storage || '',
+            second_disk_size_gb: result.data.second_disk_size_gb == null ? '' : String(result.data.second_disk_size_gb)
           }
           
           // 确保模板数据已加载
@@ -693,7 +743,10 @@ export default {
         gateway: '',
         dns1: '',
         dns2: '',
-        is_snapshot: '0'
+        is_snapshot: '0',
+        is_second_disk: '0',
+        second_disk_storage: '',
+        second_disk_size_gb: ''
       }
     }
 
@@ -895,6 +948,24 @@ export default {
         if (!form.value.network_interface.trim()) {
           ElMessage.warning(t('message.enterNetworkInterface'))
           return
+        }
+        // 数据盘验证
+        if (form.value.is_second_disk === '1') {
+          if (!form.value.second_disk_storage) {
+            ElMessage.warning(t('message.pleaseSelectSecondDiskStorage'))
+            return
+          }
+          if (!form.value.second_disk_size_gb) {
+            ElMessage.warning(t('message.enterSecondDiskSize'))
+            return
+          }
+          const secondDiskSize = String(form.value.second_disk_size_gb).trim()
+          if (!/^\d+$/.test(secondDiskSize)) {
+            ElMessage.warning(t('message.invalidSecondDiskSize'))
+            return
+          }
+          // 统一以字符串形式提交
+          form.value.second_disk_size_gb = secondDiskSize
         }
         // VLAN验证
         if (form.value.is_vlan === '1') {
@@ -1253,6 +1324,24 @@ export default {
         if (!form.value.network_interface.trim()) {
           ElMessage.warning(t('message.enterNetworkInterface'))
           return
+        }
+        // 数据盘验证
+        if (form.value.is_second_disk === '1') {
+          if (!form.value.second_disk_storage) {
+            ElMessage.warning(t('message.pleaseSelectSecondDiskStorage'))
+            return
+          }
+          if (!form.value.second_disk_size_gb) {
+            ElMessage.warning(t('message.enterSecondDiskSize'))
+            return
+          }
+          const secondDiskSize = String(form.value.second_disk_size_gb).trim()
+          if (!/^\d+$/.test(secondDiskSize)) {
+            ElMessage.warning(t('message.invalidSecondDiskSize'))
+            return
+          }
+          // 统一以字符串形式提交
+          form.value.second_disk_size_gb = secondDiskSize
         }
         // VLAN验证
         if (form.value.is_vlan === '1') {

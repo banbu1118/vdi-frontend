@@ -21,6 +21,7 @@ let lastLocalClipboard = ''
 let ignoreNextClipboardChange = false
 let clipboardSyncEnabled = true
 let clipboardCheckInterval = null
+let touchCleanup = null
 
 let isDragging = false
 let hasMoved = false
@@ -121,6 +122,200 @@ async function pasteFromRemote(showAlert = true) {
   setTimeout(() => { ignoreNextClipboardChange = false }, 500)
 }
 
+// 触摸屏手势处理
+// 库自带的 Guacamole.Mouse.Touchscreen 只在抬手时才按下左键，因此无法按住拖动；
+// 且检测到多指时直接终止手势，因此无法双指滚动。这里自行实现。
+function setupTouchHandlers(element, guacClient) {
+  const target = new Guacamole.Mouse.Event.Target()
+
+  target.onEach(['mousedown', 'mousemove', 'mouseup'], e => {
+    guacClient.sendMouseState(e.state)
+  })
+
+  const LEFT = Guacamole.Mouse.State.Buttons.LEFT
+  const RIGHT = Guacamole.Mouse.State.Buttons.RIGHT
+  const UP = Guacamole.Mouse.State.Buttons.UP
+  const DOWN = Guacamole.Mouse.State.Buttons.DOWN
+
+  const LONG_PRESS_MS = 500
+  const MOVE_THRESHOLD = 8
+  const SCROLL_STEP = 20
+  // 延迟按下左键，给双指手势留出判定时间，避免双指起手时先发出一次单击
+  const PRESS_DELAY = 200
+  // 双击判定：间隔与落点偏差（Windows 默认双击有效范围只有几个像素，
+  // 而手指两次落点通常相差十几像素，需要把第二次点击吸附到第一次的位置）
+  const DOUBLE_TAP_MS = 500
+  const DOUBLE_TAP_DISTANCE = 30
+
+  let mode = 'none' // 'none' | 'drag' | 'scroll'
+  let pressed = false
+  let pressTimer = null
+  let longPressTimer = null
+  let longPressTriggered = false
+  let startX = 0
+  let startY = 0
+  let moved = false
+  let lastTapTime = 0
+  let lastTapX = 0
+  let lastTapY = 0
+  let scrollAnchorY = null
+  let scrollAccum = 0
+
+  function moveTo(touch) {
+    target.move(Guacamole.Position.fromClientPosition(element, touch.clientX, touch.clientY))
+  }
+
+  function onTouchStart(e) {
+    if (e.touches.length === 1) {
+      // 单指：延迟按下左键（见 PRESS_DELAY），兼顾双指手势判定
+      const touch = e.touches[0]
+      const isDoubleTap = (Date.now() - lastTapTime <= DOUBLE_TAP_MS) &&
+        Math.abs(touch.clientX - lastTapX) <= DOUBLE_TAP_DISTANCE &&
+        Math.abs(touch.clientY - lastTapY) <= DOUBLE_TAP_DISTANCE
+
+      mode = 'drag'
+      longPressTriggered = false
+      moved = false
+      pressed = false
+      // 双击时沿用第一次点击的坐标，保证远端两次按下位置完全一致
+      startX = isDoubleTap ? lastTapX : touch.clientX
+      startY = isDoubleTap ? lastTapY : touch.clientY
+      e.preventDefault()
+      target.move(Guacamole.Position.fromClientPosition(element, startX, startY))
+      // 双击的第二次点击不再参与长按判定
+      if (!isDoubleTap) {
+        // 长按只做标记，等抬手时再发右键；期间一旦开始移动则取消，避免打断拖动
+        longPressTimer = window.setTimeout(() => {
+          longPressTriggered = true
+        }, LONG_PRESS_MS)
+      }
+      // 延迟按下左键：若这期间第二根手指落下，会取消按下，不会产生误单击
+      pressTimer = window.setTimeout(() => {
+        pressTimer = null
+        if (mode === 'drag' && !pressed) {
+          target.press(LEFT)
+          pressed = true
+        }
+      }, PRESS_DELAY)
+    } else if (e.touches.length === 2) {
+      // 双指：进入滚动模式，撤销尚未发出的单击
+      if (pressTimer) {
+        window.clearTimeout(pressTimer)
+        pressTimer = null
+      }
+      if (longPressTimer) {
+        window.clearTimeout(longPressTimer)
+        longPressTimer = null
+      }
+      if (pressed) {
+        target.release(LEFT)
+        pressed = false
+      }
+      mode = 'scroll'
+      e.preventDefault()
+      scrollAnchorY = (e.touches[0].clientY + e.touches[1].clientY) / 2
+      scrollAccum = 0
+    }
+  }
+
+  function onTouchMove(e) {
+    if (mode === 'drag' && e.touches.length === 1) {
+      const touch = e.touches[0]
+      // 移动超过阈值则取消长按，避免拖动时误触发右键
+      if (Math.abs(touch.clientX - startX) > MOVE_THRESHOLD ||
+          Math.abs(touch.clientY - startY) > MOVE_THRESHOLD) {
+        moved = true
+        // 已开始移动：取消长按，保证按住拖动不会被右键菜单打断
+        longPressTriggered = false
+        if (longPressTimer) {
+          window.clearTimeout(longPressTimer)
+          longPressTimer = null
+        }
+        // 确认是拖动而不是双指手势：此时才按下左键，先回到落点再跟随移动
+        if (!pressed) {
+          if (pressTimer) {
+            window.clearTimeout(pressTimer)
+            pressTimer = null
+          }
+          target.move(Guacamole.Position.fromClientPosition(element, startX, startY))
+          target.press(LEFT)
+          pressed = true
+        }
+      }
+      e.preventDefault()
+      if (pressed) moveTo(touch)
+    } else if (mode === 'scroll' && e.touches.length === 2) {
+      e.preventDefault()
+      const avgY = (e.touches[0].clientY + e.touches[1].clientY) / 2
+      if (scrollAnchorY === null) {
+        scrollAnchorY = avgY
+        return
+      }
+      // 手指上滑 → 向下滚动，手指下滑 → 向上滚动
+      scrollAccum += scrollAnchorY - avgY
+      scrollAnchorY = avgY
+      while (scrollAccum >= SCROLL_STEP) {
+        target.click(DOWN)
+        scrollAccum -= SCROLL_STEP
+      }
+      while (scrollAccum <= -SCROLL_STEP) {
+        target.click(UP)
+        scrollAccum += SCROLL_STEP
+      }
+    }
+  }
+
+  function onTouchEnd(e) {
+    if (longPressTimer) {
+      window.clearTimeout(longPressTimer)
+      longPressTimer = null
+    }
+    if (pressTimer) {
+      window.clearTimeout(pressTimer)
+      pressTimer = null
+    }
+    // 多指中只抬起一部分时，不结束当前手势
+    if (e.touches.length > 0) return
+
+    if (mode === 'drag') {
+      if (!pressed) {
+        // 抬手早于延迟时间：补发一次完整单击
+        target.press(LEFT)
+        target.release(LEFT)
+      } else {
+        target.release(LEFT)
+        // 长按且未移动：判定为右键
+        if (longPressTriggered) target.click(RIGHT)
+      }
+      if (!moved && !longPressTriggered) {
+        // 记录轻点位置与时间，供下一次点击判断是否为双击
+        lastTapTime = Date.now()
+        lastTapX = startX
+        lastTapY = startY
+      }
+    }
+    mode = 'none'
+    pressed = false
+    longPressTriggered = false
+    scrollAnchorY = null
+    scrollAccum = 0
+  }
+
+  element.addEventListener('touchstart', onTouchStart, { passive: false })
+  element.addEventListener('touchmove', onTouchMove, { passive: false })
+  element.addEventListener('touchend', onTouchEnd, { passive: false })
+  element.addEventListener('touchcancel', onTouchEnd, { passive: false })
+
+  return () => {
+    if (longPressTimer) window.clearTimeout(longPressTimer)
+    if (pressTimer) window.clearTimeout(pressTimer)
+    element.removeEventListener('touchstart', onTouchStart)
+    element.removeEventListener('touchmove', onTouchMove)
+    element.removeEventListener('touchend', onTouchEnd)
+    element.removeEventListener('touchcancel', onTouchEnd)
+  }
+}
+
 async function connect() {
   try {
     await nextTick()
@@ -172,11 +367,16 @@ async function connect() {
     clipboardCheckInterval = setInterval(checkLocalClipboard, 1000)
 
     displayRef.value.innerHTML = ''
-    displayRef.value.appendChild(client.getDisplay().getElement())
+    const displayElement = client.getDisplay().getElement()
+    displayRef.value.appendChild(displayElement)
 
-    const mouse = new Guacamole.Mouse(client.getDisplay().getElement())
+    const mouse = new Guacamole.Mouse(displayElement)
     mouse.onEach(['mousedown', 'mouseup', 'mousemove', 'mousewheel'],
       e => client.sendMouseState(e.state))
+
+    // 触摸屏设备：点按=左键，按住拖动=拖拽，长按=右键，双指上下滑动=滚轮
+    if (touchCleanup) touchCleanup()
+    touchCleanup = setupTouchHandlers(displayElement, client)
 
     const keyboard = new Guacamole.Keyboard(window)
     keyboard.onkeydown = keysym => client.sendKeyEvent(1, keysym)
@@ -268,6 +468,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (touchCleanup) {
+    touchCleanup()
+    touchCleanup = null
+  }
   if (clipboardCheckInterval) {
     clearInterval(clipboardCheckInterval)
   }
@@ -298,6 +502,8 @@ onUnmounted(() => {
 .display {
   width: 100%;
   height: 100%;
+  /* 禁止浏览器把触摸手势识别为滚动/缩放，避免与远程桌面的触控操作冲突 */
+  touch-action: none;
 }
 
 .clipboard-textarea {

@@ -64,6 +64,11 @@ axios.interceptors.response.use(
         // 登录接口的401错误由登录页面自己处理
         return Promise.reject(error)
       }
+
+      // 请求方声明自行处理403（如创建用户未授权）：只把错误抛给调用方，不强制登出
+      if (error.response.status === 403 && error.response.config && error.response.config.skipUnauthorizedRedirect) {
+        return Promise.reject(error)
+      }
       
       // 如果已经显示过token过期提示，就不再显示，只重定向
       if (!window.tokenExpiredMessageShown) {
